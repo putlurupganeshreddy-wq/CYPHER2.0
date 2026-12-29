@@ -1,0 +1,106 @@
+name: Build Android APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Collect web files
+        run: |
+          mkdir -p www
+          cp index.html manifest.json service-worker.js firebase-config.js www/
+          cp icon-*.png www/
+
+      - name: Install Capacitor
+        run: npm install
+
+      - name: Create Android project
+        run: npx cap add android
+
+      - name: Apply CYPHER app icon
+        run: |
+          python3 -m pip install --break-system-packages pillow || python3 -m pip install pillow
+          python3 - <<'PY'
+          from PIL import Image
+          import os
+          res = "android/app/src/main/res"
+          full = Image.open("icon-512.png").convert("RGBA")
+          fg = Image.open("icon-512-maskable.png").convert("RGBA")
+          launcher = {"mdpi":48,"hdpi":72,"xhdpi":96,"xxhdpi":144,"xxxhdpi":192}
+          foreground = {"mdpi":108,"hdpi":162,"xhdpi":216,"xxhdpi":324,"xxxhdpi":432}
+          for d in launcher:
+              folder = f"{res}/mipmap-{d}"
+              os.makedirs(folder, exist_ok=True)
+              full.resize((launcher[d],)*2, Image.LANCZOS).save(f"{folder}/ic_launcher.png")
+              full.resize((launcher[d],)*2, Image.LANCZOS).save(f"{folder}/ic_launcher_round.png")
+              fg.resize((foreground[d],)*2, Image.LANCZOS).save(f"{folder}/ic_launcher_foreground.png")
+          os.makedirs(f"{res}/values", exist_ok=True)
+          open(f"{res}/values/ic_launcher_background.xml","w").write(
+              '<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <color name="ic_launcher_background">#F6F8FC</color>\n</resources>\n')
+          print("icons written")
+          PY
+
+      - name: Sign with the fixed CYPHER key (so updates install over older versions)
+        run: |
+          if [ -f cypher-debug.keystore ]; then
+            cat >> android/app/build.gradle <<'GRADLE'
+
+          android {
+              signingConfigs {
+                  debug {
+                      storeFile file("../../cypher-debug.keystore")
+                      storePassword "android"
+                      keyAlias "androiddebugkey"
+                      keyPassword "android"
+                  }
+              }
+          }
+          GRADLE
+            echo "Using cypher-debug.keystore"
+          else
+            echo "WARNING: cypher-debug.keystore not found - a temporary key will be used and updates will not install over older versions"
+          fi
+
+      - name: Sync web files into the app
+        run: npx cap sync android
+
+      - name: Build APK
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug
+
+      - name: Name the APK
+        run: cp android/app/build/outputs/apk/debug/app-debug.apk CYPHER.apk
+
+      - name: Keep a copy as a build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: CYPHER-apk
+          path: CYPHER.apk
+
+      - name: Publish to Releases (easy phone download)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: android-latest
+          name: CYPHER Android (latest)
+          body: Download CYPHER.apk below, open it on your phone and install.
+          files: CYPHER.apk

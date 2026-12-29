@@ -1,0 +1,9 @@
+{
+  "appId": "com.cypher.tracker",
+  "appName": "CYPHER",
+  "webDir": "www",
+  "backgroundColor": "#F6F8FC",
+  "server": {
+    "androidScheme": "https"
+  }
+}
